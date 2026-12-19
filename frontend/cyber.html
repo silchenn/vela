@@ -36,13 +36,20 @@ body.alarm{--accent:var(--red);--edge:rgba(255,0,60,.55)}
 @media (prefers-reduced-motion:reduce){.scan{animation:none}body.alarm #alarm{animation:none;opacity:.6}}
 
 /* ---------- labels ---------- */
-#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+#labels,#zones{position:fixed;inset:0;pointer-events:none;overflow:hidden}
 .lbl{position:absolute;left:0;top:0;white-space:nowrap;font-size:11px;line-height:1.25;text-align:center;
   color:var(--txt);text-shadow:0 0 6px rgba(0,240,255,.6);will-change:transform}
 .lbl b{display:block;font-family:var(--disp);font-weight:500;font-size:10px;letter-spacing:.12em;text-transform:uppercase}
 .lbl i{font-style:normal;color:var(--dim);font-size:10px}
 .lbl.sel b,.lbl.hov b{color:var(--yel);text-shadow:0 0 8px var(--yel)}
+.lbl.lan b{color:#9ff8ff}
+.lbl.ext b{color:#ffb0ef;text-shadow:0 0 6px rgba(255,43,214,.7)}
 .lbl.bad b{color:var(--red);text-shadow:0 0 8px var(--red)}
+.zone{position:absolute;left:0;top:0;white-space:nowrap;font-family:var(--disp);font-size:11px;font-weight:700;letter-spacing:.3em;
+  padding:4px 10px;border:1px solid;background:rgba(5,1,13,.6);clip-path:polygon(0 0,calc(100% - 8px) 0,100% 8px,100% 100%,8px 100%,0 calc(100% - 8px))}
+.zone small{display:block;font-family:var(--mono);font-weight:400;font-size:9.5px;letter-spacing:.1em;opacity:.75}
+.zone.lan{color:var(--cyan);border-color:rgba(0,240,255,.5);text-shadow:0 0 8px rgba(0,240,255,.7)}
+.zone.ext{color:var(--mag);border-color:rgba(255,43,214,.5);text-shadow:0 0 8px rgba(255,43,214,.7)}
 
 /* ---------- panels ---------- */
 .panel{background:var(--panel);border:1px solid var(--edge);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
@@ -157,6 +164,10 @@ body.alarm .bar.hot i{background:linear-gradient(90deg,var(--mag),var(--red))}
 <body>
 <canvas id="c" aria-label="3D star map of network traffic"></canvas>
 <div id="labels"></div>
+<div id="zones" aria-hidden="true">
+  <div class="zone lan" id="zLan">LAN<small>// INSIDE THE GATEWAY</small></div>
+  <div class="zone ext" id="zExt">INTERNET<small>// BEYOND THE GATEWAY</small></div>
+</div>
 <div class="fx scan"></div>
 <div class="fx vig"></div>
 <div class="fx" id="alarm"></div>
@@ -284,8 +295,8 @@ renderer.setClearColor(0x05010d, 1);
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x05010d, 0.0036);
 const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 2000);
-const HOME_POS = new THREE.Vector3(0, 52, innerWidth/innerHeight < 0.8 ? 200 : 128);
-const HOME_TARGET = new THREE.Vector3(0, 10, 0);
+const HOME_POS = new THREE.Vector3(0, 66, innerWidth/innerHeight < 0.8 ? 205 : 134);
+const HOME_TARGET = new THREE.Vector3(0, 20, 0);
 camera.position.copy(HOME_POS);
 const controls = new THREE.OrbitControls(camera, canvas);
 controls.enableDamping = true; controls.dampingFactor = 0.06;
@@ -305,10 +316,10 @@ const fillMat = (hex, op) => new THREE.MeshBasicMaterial({color:hex, opacity:op,
 
 /* ---------- cyber grid floor ---------- */
 const gridMat = new THREE.ShaderMaterial({
-  uniforms:{uTime:{value:0}, uAlarm:{value:0}, uA:{value:new THREE.Color('#00f0ff')}, uB:{value:new THREE.Color('#ff2bd6')}},
+  uniforms:{uTime:{value:0}, uAlarm:{value:0}, uLan:{value:44}, uA:{value:new THREE.Color('#00f0ff')}, uB:{value:new THREE.Color('#ff2bd6')}},
   vertexShader:`varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
   fragmentShader:`
-    uniform float uTime, uAlarm; uniform vec3 uA, uB; varying vec3 vW;
+    uniform float uTime, uAlarm, uLan; uniform vec3 uA, uB; varying vec3 vW;
     float grid(vec2 p, float w){ vec2 g = abs(fract(p-.5)-.5)/fwidth(p); return 1.-min(min(g.x,g.y)/w, 1.); }
     void main(){
       float r = length(vW.xz);
@@ -316,9 +327,12 @@ const gridMat = new THREE.ShaderMaterial({
       float major = grid(vW.xz/30., 1.6);
       float pulse = smoothstep(3., 0., abs(r - mod(uTime*34., 260.)));
       float fade = smoothstep(260., 30., r);
-      vec3 col = mix(uA, uB, smoothstep(10., 170., r));
+      // the LAN is a bright cyan district bounded by the perimeter; outside it the floor fades out
+      float inLan = smoothstep(uLan + 1.5, uLan - 1.5, r);
+      float edge = smoothstep(1.4, 0., abs(r - uLan)) + smoothstep(.6, 0., abs(r - uLan - 2.5))*.5;
+      vec3 col = mix(uB*.7, uA, inLan);
       col = mix(col, vec3(1., 0., .24), uAlarm);
-      float a = (fine*.22 + major*.75 + pulse*.55) * fade;
+      float a = (fine*.22 + major*.75 + pulse*.55) * fade * mix(.3, 1., inLan) + inLan*.05 + edge*.9;
       gl_FragColor = vec4(col*a, 1.);
     }`,
   extensions:{derivatives:true}, ...ADD,
@@ -326,6 +340,29 @@ const gridMat = new THREE.ShaderMaterial({
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), gridMat);
 floor.rotation.x = -Math.PI/2;
 scene.add(floor);
+
+/* ---------- internet deck: a ring platform floating above the LAN floor ---------- */
+const EXT_DECK = 36, DECK_IN = 56, DECK_OUT = 130;
+const deckMat = new THREE.ShaderMaterial({
+  uniforms:{uTime:{value:0}, uAlarm:{value:0}, uIn:{value:DECK_IN}, uOut:{value:DECK_OUT}, uC:{value:new THREE.Color('#ff2bd6')}},
+  vertexShader:`varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+  fragmentShader:`
+    uniform float uTime, uAlarm, uIn, uOut; uniform vec3 uC; varying vec3 vW;
+    float line(float v, float w){ float g = abs(fract(v-.5)-.5)/fwidth(v); return 1.-min(g/w, 1.); }
+    void main(){
+      float r = length(vW.xz);
+      float rings = line(r/8., 1.);
+      float edge = smoothstep(1.2, 0., abs(r - uIn)) + smoothstep(1.2, 0., abs(r - 100.))*.6;
+      float scan = smoothstep(2.5, 0., abs(r - uIn - mod(uTime*18., uOut - uIn)));
+      float fade = smoothstep(uOut, 100., r);
+      vec3 col = mix(uC, vec3(1., 0., .24), uAlarm);
+      gl_FragColor = vec4(col*((rings*.28 + scan*.4 + .04)*fade + edge*.85), 1.);
+    }`,
+  extensions:{derivatives:true}, side:THREE.DoubleSide, ...ADD,
+});
+const deck = new THREE.Mesh(new THREE.RingGeometry(DECK_IN, DECK_OUT, 160, 1), deckMat);
+deck.rotation.x = -Math.PI/2; deck.position.y = EXT_DECK;
+scene.add(deck);
 
 /* ---------- drifting dust ---------- */
 const DUST = 1400;
@@ -345,7 +382,7 @@ const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({size:.7, vertex
 scene.add(dust);
 
 /* ---------- nodes ---------- */
-const GW_DEF = {id:'gw', name:'Gateway', ip:'192.168.1.1', kind:'Gateway · core router', role:'gw', angle:0, r:0, y:10, size:4, hex:'#00f0ff'};
+const GW_DEF = {id:'gw', name:'Gateway', ip:'192.168.1.1', kind:'Gateway · core router', role:'gw', angle:0, r:0, y:16, size:4, hex:'#00f0ff'};
 const LAN_DEFS = [
   ['pc','This machine','192.168.1.10','Workstation'], ['nas','NAS','192.168.1.20','Storage'], ['tv','Living-room TV','192.168.1.30','Endpoint'],
   ['phone','Phone','192.168.1.41','Endpoint'], ['laptop','Laptop','192.168.1.42','Endpoint'], ['iot','Smart speaker','192.168.1.55','IoT'],
@@ -391,7 +428,7 @@ function addNode(d){
   const n = {...d, inRate:0, outRate:0, hist:[], total:0, peers:0, alpha:0, target:1, dying:false,
              flash:0, phase:Math.random()*6.28, mats:[], pos:new THREE.Vector3()};
   const base = new THREE.Group();
-  base.position.set(Math.cos(d.angle)*d.r, 0, Math.sin(d.angle)*d.r);
+  base.position.set(Math.cos(d.angle)*d.r, d.deck || 0, Math.sin(d.angle)*d.r);
   const body = new THREE.Group();
   body.position.y = d.y;
   base.add(body);
@@ -420,7 +457,7 @@ function addNode(d){
   for (const [m] of n.mats) m.opacity = 0;
 
   n.label = document.createElement('div');
-  n.label.className = 'lbl' + (d.role === 'bot' ? ' bad' : '');
+  n.label.className = 'lbl' + (d.role === 'bot' ? ' bad' : d.role === 'lan' ? ' lan' : d.role === 'gw' ? '' : ' ext');
   n.label.innerHTML = `<b></b><i></i>`;
   n.label.firstChild.textContent = d.name;
   n.label.lastChild.textContent = d.ip;
@@ -488,7 +525,7 @@ addNode(GW_DEF);
 if (!LIVE) LAN_DEFS.forEach(([id,name,ip,kind], i) => addNode({id, name, ip, kind, role:'lan',
   angle:i/LAN_DEFS.length*Math.PI*2 + .3, r:30, y:5 + (i%2)*2, size:1.4, hex:LAN_HEX[i%LAN_HEX.length]}));
 if (!LIVE) EXT_DEFS.forEach(([id,name,ip,kind], i) => addNode({id, name, ip, kind, role:'ext',
-  angle:i/EXT_DEFS.length*Math.PI*2, r:70 + (i%2)*8, y:15 + (i%3)*7, size:1.5, hex:kind.startsWith('DNS') ? '#ff2bd6' : EXT_HEX[i%EXT_HEX.length]}));
+  angle:i/EXT_DEFS.length*Math.PI*2, r:70 + (i%2)*8, deck:EXT_DECK, y:5 + (i%3)*4, size:1.5, hex:kind.startsWith('DNS') ? '#ff2bd6' : EXT_HEX[i%EXT_HEX.length]}));
 
 /* ---------- packet particles ---------- */
 const MAXH = 4200, TAIL = 4, PPH = TAIL + 1, MAXP = MAXH*PPH;
@@ -602,7 +639,7 @@ function setDDoS(on){
       setTimeout(() => {
         if (!S.ddos) return;
         const n = addNode({id:'bot'+i, name:'BOTNET', ip:randPublicIP(), kind:'Botnet node', role:'bot',
-          angle:rand(0, Math.PI*2), r:rand(100,125), y:rand(6,42), size:rand(.8,1.2), hex:'#ff003c'});
+          angle:rand(0, Math.PI*2), r:rand(100,125), deck:EXT_DECK, y:rand(3,24), size:rand(.8,1.2), hex:'#ff003c'});
         addFlow({path:[n.id,'gw'], proto:'alert', port:pick([80,443,53]), l4:'tcp', up:rand(1.5e6,5e6), down:0, tag:'ddos'});
         if (i % 7 === 0) log('alert', 'BLOCK', `Dropping SYN flood from ${n.ip} (${(rand(8,40)|0)}k pkt/s)`);
       }, i*70);
@@ -624,7 +661,7 @@ function setTorrent(on){
       setTimeout(() => {
         if (!S.torrent) return;
         const n = addNode({id:'peer'+i, name:'PEER', ip:randPublicIP(), kind:'BitTorrent peer', role:'peer',
-          angle:i/14*Math.PI*2 + rand(-.1,.1), r:rand(86,96), y:rand(4,30), size:.9, hex:'#ff8a00'});
+          angle:i/14*Math.PI*2 + rand(-.1,.1), r:rand(86,96), deck:EXT_DECK, y:rand(3,18), size:.9, hex:'#ff8a00'});
         addFlow({path:['pc','gw',n.id], proto:'other', port:6881, l4:'udp', down:rand(.8e6,4e6), up:rand(.2e6,.9e6), tag:'torrent', log:i % 4 === 0});
       }, i*110);
     }
@@ -918,7 +955,26 @@ addEventListener('resize', resize);
 resize();
 
 /* ---------- frame ---------- */
-const _p = new THREE.Vector3(), _proj = new THREE.Vector3();
+const _p = new THREE.Vector3(), _proj = new THREE.Vector3(), _side = new THREE.Vector3();
+function placeZone(el, r, y){
+  _proj.copy(_side).multiplyScalar(r).setY(y).project(camera);
+  if (_proj.z > 1){ el.style.visibility = 'hidden'; return; }
+  el.style.visibility = 'visible';
+  const [x, y2] = clearOfHud(el, (_proj.x*.5 + .5)*innerWidth, (-_proj.y*.5 + .5)*innerHeight, document.querySelectorAll('.panel'));
+  el.style.transform = `translate(${x}px,${y2}px) translate(-50%,-50%)`;
+}
+// nudge a caption centred at (x, y) out of any panel it overlaps: sideways past side panels, upward above the dock
+function clearOfHud(el, x, y, panels){
+  const hw = el.offsetWidth/2 + 6, hh = el.offsetHeight/2 + 6;
+  for (const p of panels){
+    const r = p.getBoundingClientRect();
+    if (!r.width || x + hw < r.left || x - hw > r.right || y + hh < r.top || y - hh > r.bottom) continue;
+    if (r.width > innerWidth*.6) y = r.top - hh;
+    else if (r.left + r.width/2 < innerWidth/2) x = r.right + hw;
+    else x = r.left - hw;
+  }
+  return [clamp(x, hw, innerWidth - hw), clamp(y, hh, innerHeight - hh)];
+}
 const alarmColor = new THREE.Color('#ff003c'), coreCyan = new THREE.Color('#00f0ff'), coreMag = new THREE.Color('#ff2bd6'), coreWhite = new THREE.Color('#c9fbff');
 let last = performance.now(), simAcc = 0, T = 0, alarmLvl = 0;
 function frame(now){
@@ -951,6 +1007,12 @@ function frame(now){
     }
   }
 
+  // layer captions: LAN on the left edge of its district, internet on the far edge of its deck (both clear of the HUD)
+  _side.setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
+  placeZone($('zLan'), -50, 0);
+  _side.subVectors(camera.position, controls.target).setY(0).normalize();
+  placeZone($('zExt'), -104, EXT_DECK);
+
   // gateway core
   alarmLvl += ((S.ddos ? 1 : 0) - alarmLvl)*Math.min(1, dt*3);
   const core = N.gw.core, spin = REDUCED ? .2 : 1;
@@ -965,6 +1027,8 @@ function frame(now){
   core.ring1.material.color.copy(coreCyan).lerp(alarmColor, alarmLvl);
   gridMat.uniforms.uAlarm.value = alarmLvl*.85;
   gridMat.uniforms.uTime.value = T;
+  deckMat.uniforms.uAlarm.value = alarmLvl*.85;
+  deckMat.uniforms.uTime.value = T;
   bloom.strength = (REDUCED ? .8 : 1.15) + alarmLvl*.4;
 
   // flows: ttl + spawning
@@ -1042,7 +1106,7 @@ function slotPlace(group, slot){
   if (group === 'local') return {angle:.3, r:30, y:6};
   if (group === 'multicast') return {angle:Math.PI*1.25, r:17, y:3};
   if (group === 'lan') return {angle:(slot+1)/(LAN_SLOTS+1)*Math.PI*2 + .3, r:30, y:5 + (slot%2)*2};
-  return {angle:slot/EXT_SLOTS*Math.PI*2 + (slot%2)*.08, r:70 + (slot%3)*9, y:14 + (slot%4)*6};
+  return {angle:slot/EXT_SLOTS*Math.PI*2 + (slot%2)*.08, r:70 + (slot%3)*9, deck:EXT_DECK, y:5 + (slot%4)*3};
 }
 let liveSeq = 0;
 const live = LIVE ? VelaLive.attach(LIVE, {
